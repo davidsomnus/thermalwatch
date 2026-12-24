@@ -38,13 +38,13 @@ partial class Dashboard
             Pref.Logs = Path.Combine(Pref.Home, "Logs");
             Pref.FileName = Path.Combine(Pref.Home, "Settings.txt");
             Directory.CreateDirectory(Pref.Logs);
-            Check(Pref.Read()[3] == 10, "default interval");
+            Check(Pref.Read()[3] == 0, "adaptive default");
             var opt = Pref.Read();
             opt[3] = 5;
             Pref.Save(opt);
             Check(Pref.Read()[3] == 5, "settings round trip");
             File.WriteAllText(Pref.FileName, "broken");
-            Check(Pref.Read()[3] == 10, "invalid preferences");
+            Check(Pref.Read()[3] == 0, "invalid preferences");
             Check(Median(new float[] { 8, 1, 4, 6 }) == 5, "even median");
             Check(Median(new float[] { 8, 1, 4 }) == 4, "odd median");
             foreach (int interval in new[] { 5, 10, 15 })
@@ -79,6 +79,54 @@ partial class Dashboard
                 a.v[col] += 1;
                 Check(Distance(a, Sample(0)) == 99, "outside boundary " + col);
             }
+            var clock = new Sampling();
+            var t = DateTimeOffset.Now;
+            Check(clock.Next(t, 0, "Online", 12, 20, 20, 25, 60, 55) == 10, "normal cadence");
+            Check(clock.Next(t.AddSeconds(10), 0, "Online", 80, 20, 45, 25, 80, 55) == 1, "load burst");
+            Check(clock.Next(t.AddSeconds(40), 0, "Online", 80, 20, 45, 25, 80, 55) == 5, "sustained load");
+            Check(clock.Next(t.AddSeconds(56), 0, "Online", 5, 5, 10, 5, 60, 50) == 1 && clock.Mode == "Cooldown",
+                  "cooldown burst");
+            Check(clock.Next(t.AddSeconds(100), 0, "Offline", 4, 3, 7, 5, 50, 45) == 30, "battery idle after resume");
+            Check(clock.Next(t.AddSeconds(130), 0, "Offline", 4, 3, 7, 5, 95, 45) == 5, "thermal override");
+            Check(clock.Next(t.AddSeconds(135), 15, "Online", 80, 90, 90, 90, 90, 90) == 15, "manual cadence");
+            Check(clock.Next(t.AddSeconds(150), 0, "Offline", 5, 4, 8, 6, 40, 40) == 1, "edge after fixed");
+            Check(clock.Next(t.AddSeconds(151), 0, "Online", 80, 4, 50, 6, 60, 40) == 1 && clock.Mode == "Load change",
+                  "reverse in burst");
+            var idle = Series(11, 30);
+            foreach (var a in idle)
+                a.line = "Offline";
+            Check(Windows(idle).Count() == 1, "30 s idle windows");
+            var mixed = Series(100, 1).Concat(Enumerable.Range(0, 21).Select(i => Sample(100 + i * 10))).ToList();
+            foreach (var a in mixed.Take(100))
+                a.v[1] = 90;
+            Check(Math.Abs(Windows(mixed).Single().v[1] - (60 + 30 * 99.5 / 290)) < 0.1,
+                  "time weighted mixed sampling");
+            Check(Math.Abs(TimeAverage(mixed, 1) - 70) < 0.1, "time weighted live view");
+            var drop = Series(32, 1);
+            drop[0].v[2] = 60;
+            drop[1].v[1] = 75;
+            Check(Recovery(drop).StartsWith("CPU  -15"), "observe cooling after a power drop");
+            drop[5].v[2] = 61;
+            Check(Recovery(drop) == "Waiting for a drop", "ignore interrupted recovery");
+            var days = Enumerable.Range(0, 3)
+                           .Select(i => new Row { t = DateTime.Today.AddDays(i - 2), v = new float[] { 6, 6, 1 } })
+                           .ToList();
+            Check(Advice(days, DateTime.Today) == "Airflow", "both chips");
+            foreach (var a in days)
+                a.v[1] = 1;
+            Check(Advice(days, DateTime.Today) == "CPU", "cpu only");
+            foreach (var a in days)
+                a.v = new float[] { 0, 6, 1 };
+            Check(Advice(days, DateTime.Today) == "GPU", "gpu only");
+            foreach (var a in days)
+                a.v = new float[] { 0, 1, 6 };
+            Check(Advice(days, DateTime.Today) == "Hotspot", "contact check");
+            foreach (var a in days)
+                a.v[2] = float.NaN;
+            Check(Advice(days, DateTime.Today) == "Observe", "unknown hotspot");
+            Check(Advice(days, DateTime.Today.AddDays(2)) == "Learning", "stale matches");
+            days.RemoveAt(1);
+            Check(Advice(days, DateTime.Today) == "Learning", "short history");
             using (var d = new Dashboard())
             {
                 Render(d);
@@ -93,6 +141,8 @@ partial class Dashboard
                 d.Analyze(Windows(rows));
                 Check(d.daily.Count == 4 && d.daily.Last().v[0] == 8 && d.daily.Last().v[1] == 4,
                       "known four-day degradation");
+                Check(d.daily.Last().v[2] == -4, "matched hotspot gap");
+                Check(float.IsNaN(ValidMedian(new float[] { 1, 2, float.NaN })), "insufficient hotspot readings");
                 d.trends = true;
                 d.since = rows[0].t;
                 Render(d);
@@ -132,6 +182,21 @@ partial class Dashboard
                 Check(d.trends, "open trends");
                 click(329, 44);
                 Check(!d.trends, "return live");
+                click(538, 46);
+                Check(d.diagnostics && !d.trends, "open diagnostics");
+                Render(d);
+                File.WriteAllText(Path.Combine(Pref.Logs, "monitor.txt"),
+                                  DateTimeOffset.Now.ToString("o") + "|Normal|10|");
+                d.ReadStatus();
+                Check(d.rpm == "Unavailable", "missing RPM stays unknown");
+                File.WriteAllText(Path.Combine(Pref.Logs, "monitor.txt"),
+                                  DateTimeOffset.Now.ToString("o") + "|Normal|10|1380");
+                d.ReadStatus();
+                Check(d.rpm == "1380 rpm", "reported RPM");
+                click(329, 44);
+                Check(!d.diagnostics, "leave diagnostics");
+                opt[3] = 10;
+                Pref.Save(opt);
                 d.settings = true;
                 d.opts = Pref.Read();
                 click(946, 334);
@@ -145,6 +210,27 @@ partial class Dashboard
                 File.Move(file, Path.Combine(archive.FullName, Path.GetFileName(file)));
                 d.ReloadTrend();
                 Check(d.baseline.Count == 2, "archived history");
+                d.SaveService("Fan replacement", new DateTimeOffset(rows[60].t));
+                d.DiagnosticsTab();
+                Check(d.service == "Fan replacement" && d.baseline.Count == 1 && d.cleanCount == 2,
+                      "service preserves history and changes baseline");
+                Check(File.ReadAllLines(Path.Combine(archive.FullName, Path.GetFileName(file))).Length == 92,
+                      "service leaves raw samples intact");
+                d.data = Series(20, 10);
+                foreach (var signal in new[] { new float[] { 5, 5, 0 }, new float[] { 0, 5, 0 },
+                                               new float[] { 5, 0, 0 }, new float[] { 0, 0, 6 },
+                                               new float[] { 0, 0, 0 } })
+                {
+                    d.daily = Enumerable.Range(0, 3)
+                                  .Select(i => new Row { t = DateTime.Today.AddDays(i - 2), v = signal })
+                                  .ToList();
+                    Render(d);
+                }
+                d.issue = "unreadable";
+                Render(d);
+                d.issue = "";
+                d.data.Clear();
+                Render(d);
             }
             Check(ThermalWatch.SensorFreeCheck(), "sensor-free tray logging and archive");
             Console.WriteLine(passed + " checks passed");

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Tool = 'dotnet-coverage')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -11,6 +11,7 @@ $classes = $result.coverage.packages.package.classes.class
 $all = 0
 $hit = 0
 $core = $false
+$sampling = $false
 foreach ($source in Get-ChildItem src/*.cs) {
     $items = $classes | Where-Object { [IO.Path]::GetFileName($_.filename) -eq $source.Name }
     $lines = @($items | ForEach-Object {$_.lines.line} | Where-Object { $_.number } | Group-Object number)
@@ -19,7 +20,9 @@ foreach ($source in Get-ChildItem src/*.cs) {
     Write-Host "$($source.Name) $covered / $($lines.Count)"
     $hit += $covered
     $all += $lines.Count
+    if ($source.Name -eq 'Sampling.cs') {$sampling = $covered -eq $lines.Count}
     if ($source.Name -eq 'Analysis.cs') {$core = $covered -eq $lines.Count}
 }
 Write-Host ("C# production lines {0}/{1} ({2:P2})" -f $hit,$all,($hit/$all))
 if (!$core) {throw 'Analysis.cs must retain 100% measured line coverage.'}
+if (!$sampling) {throw 'Sampling.cs must retain 100% measured line coverage.'}

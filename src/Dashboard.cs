@@ -36,6 +36,11 @@ partial class Dashboard : Form
     void LoadRows()
     {
         var rows = new List<Row>();
+        if (!Directory.Exists(dir))
+        {
+            data.Clear();
+            return;
+        }
         error = "";
         try
         {
@@ -134,7 +139,7 @@ partial class Dashboard : Form
         T(V(r.v[cols[1, id]], "%"), x + 215, 181, 21, ink, true);
         T(V(r.v[cols[2, id]], " W"), x + 345, 181, 21, ink, true);
         var temp = data.Select(a => a.v[cols[0, id]]).Where(n => !float.IsNaN(n)).ToArray();
-        T("Avg  " + V(temp.DefaultIfEmpty(float.NaN).Average(), "°C") + "      Peak  " +
+        T("Avg  " + V(TimeAverage(data, cols[0, id]), "°C") + "      Peak  " +
               V(temp.DefaultIfEmpty(float.NaN).Max(), "°C") + (id == 1 ? "      Hotspot  " + V(r.v[5], "°C") : ""),
           x + 21, 224, 14, muted);
     }
@@ -150,12 +155,12 @@ partial class Dashboard : Form
         g.DrawLines(Pens.Black, new Point[] { new Point(36, 47), new Point(43, 47), new Point(48, 35),
                                               new Point(54, 56), new Point(59, 44), new Point(66, 44) });
         T("ThermalWatch", 84, 44, 25, ink, true);
-        Box(284, 26, 82, 40, trends || settings ? panel : mint, 9);
-        T("Live", 325, 46, 15, trends || settings ? ink : bg, true, 1);
+        Box(284, 26, 82, 40, trends || settings || diagnostics ? panel : mint, 9);
+        T("Live", 325, 46, 15, trends || settings || diagnostics ? ink : bg, true, 1);
         Box(372, 26, 92, 40, trends ? mint : panel, 9);
         T("Trends", 418, 46, 15, trends ? bg : ink, true, 1);
-        Box(472, 26, 132, 40, grid, 9);
-        T("Just cleaned", 538, 46, 15, mint, true, 1);
+        Box(472, 26, 132, 40, diagnostics ? mint : panel, 9);
+        T("Diagnostics", 538, 46, 15, diagnostics ? bg : ink, true, 1);
         Box(612, 26, 96, 40, settings ? mint : panel, 9);
         T("Settings", 660, 46, 15, settings ? bg : ink, true, 1);
         if (settings)
@@ -165,12 +170,16 @@ partial class Dashboard : Form
         }
         Row r = data.LastOrDefault();
         bool live = r != null && (DateTime.Now - r.t).TotalSeconds < 32 && error == "";
-        T(error != "" ? error
-          : r == null ? "Waiting for samples"
-                      : (live ? "●   Live   " : "Last sample   ") + r.t.ToString("HH:mm:ss"),
-          863, 46, 15, live ? mint : muted, false, 2);
+        Box(716, 26, 154, 40, grid, 9);
+        T("Just cleaned", 793, 46, 15, mint, true, 1);
+
         Box(885, 26, 125, 40, grid, 9);
         T("Open logs  ↗", 947, 46, 15, ink, true, 1);
+        if (diagnostics)
+        {
+            PaintDiagnostics(r);
+            return;
+        }
         if (trends)
         {
             PaintTrend();
@@ -261,13 +270,14 @@ partial class Dashboard : Form
         T(data.Count.ToString("N0") + " samples    /    " + start.ToString("dd MMM HH:mm:ss") + " – " +
               end.ToString("dd MMM HH:mm:ss"),
           30, 683, 14, muted);
-        T("Hover over the graph to inspect readings", 1010, 683, 14, muted, false, 2);
+        T(error != "" ? error : (live ? "●   Live   " : "Last sample   ") + r.t.ToString("HH:mm:ss"), 1010, 683, 14,
+          muted, false, 2);
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         float x = e.X / sx, y = e.Y / sy;
         int h = -1;
-        if (y >= 26 && y <= 66 && ((x >= 284 && x <= 708) || x >= 885))
+        if (y >= 26 && y <= 66 && ((x >= 284 && x <= 870) || x >= 885))
         {
             Cursor = Cursors.Hand;
             return;
@@ -277,7 +287,7 @@ partial class Dashboard : Form
             Cursor = x >= 754 && x <= 970 && y >= 108 && y <= 628 ? Cursors.Hand : Cursors.Default;
             return;
         }
-        if (trends)
+        if (trends || diagnostics)
         {
             Cursor = Cursors.Default;
             return;
@@ -309,6 +319,12 @@ partial class Dashboard : Form
     protected override void OnMouseClick(MouseEventArgs e)
     {
         float x = e.X / sx, y = e.Y / sy;
+        if (diagnostics && y > 90)
+        {
+            if (e.Button == MouseButtons.Left && x >= 756 && x <= 981 && y >= 593 && y <= 639)
+                ServiceMenu();
+            return;
+        }
         if (settings && y > 90)
         {
             if (e.Button == MouseButtons.Left)
@@ -324,6 +340,13 @@ partial class Dashboard : Form
                 SettingsTab();
                 return;
             }
+            if (x >= 716 && x <= 870)
+            {
+                MarkClean();
+                return;
+            }
+            if (x >= 284 && x <= 464)
+                diagnostics = false;
             if (x >= 284 && x <= 604)
                 settings = false;
             if (x >= 284 && x <= 366)
@@ -337,7 +360,10 @@ partial class Dashboard : Form
                 ReloadTrend();
             }
             if (x >= 472 && x <= 604)
-                MarkClean();
+            {
+                DiagnosticsTab();
+                return;
+            }
         }
         if (trends)
             return;
@@ -369,8 +395,10 @@ partial class Dashboard : Form
         tick.Tick += delegate
         {
             LoadRows();
-            if (trends && DateTime.Now >= refresh)
+            if ((trends || diagnostics) && DateTime.Now >= refresh)
                 ReloadTrend();
+            if (diagnostics)
+                ReadStatus();
             var pt = PointToClient(Cursor.Position);
             OnMouseMove(new MouseEventArgs(MouseButtons.None, 0, pt.X, pt.Y, 0));
         };
@@ -388,6 +416,8 @@ partial class Dashboard : Form
         Application.EnableVisualStyles();
         using (var d = new Dashboard())
         {
+            if (args.Contains("--diagnostics"))
+                d.DiagnosticsTab();
             if (args.Contains("--settings"))
                 d.SettingsTab();
             if (args.Contains("--trends"))

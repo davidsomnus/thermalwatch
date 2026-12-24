@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Archive)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -19,7 +19,7 @@ Expand-Archive -LiteralPath $Archive -DestinationPath $deps -Force
 Copy-Item "$deps\*.dll" $bin -Force
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (!(Test-Path $csc)) { throw 'Install .NET Framework 4.8 on x64 Windows.' }
-$shared = @('src\Dashboard.cs','src\Settings.cs','src\Trends.cs','src\Analysis.cs')
+$shared = @('src\Dashboard.cs','src\Settings.cs','src\Trends.cs','src\Analysis.cs','src\Diagnostics.cs','src\Sampling.cs')
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /out:bin\Dashboard.exe @shared
 if ($LASTEXITCODE) {throw 'Dashboard compilation failed'}
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /r:bin\LibreHardwareMonitorLib.dll /out:bin\ThermalWatchTray.exe /main:ThermalWatch src\ThermalWatch.cs @shared

@@ -15,6 +15,8 @@ differences, not temperatures or a diagnosis of dust buildup.*
 - Shows NVIDIA GPU temperature in the tray. Hover for CPU and GPU readings.
 - Plots temperature, utilization and power over 15 minutes to seven days.
 - Records cleaning dates, learns a fixed reference and plots up to 90 days of daily differences.
+- Suggests what to check after sustained changes in CPU, GPU or hotspot temperatures.
+- Samples more frequently during load transitions and less often during cool battery idle.
 - Offers optional temperature and cooling alerts, log archiving and tray-only startup.
 
 **Status:** Experimental, source-only. The original setup was an Intel CPU and
@@ -61,8 +63,10 @@ regular user. Review scripts before running them.
 
 ### Settings and automatic startup
 
-The default is tray-only with a 10-second interval and double-click to open.
-Choose 5, 10 or 15 seconds. Notifications and archiving are off initially.
+The default is tray-only with adaptive sampling and double-click to open.
+Use the minus and plus controls under **Settings → Logging interval** to
+select Adaptive or a fixed 5, 10 or 15 seconds. Existing fixed settings are
+preserved on upgrade. Adaptive mode is stored as `Seconds=0`. Notifications and archiving are off initially.
 A temperature warning needs three consecutive high samples. The cooling
 alert requires the same component to meet the configured increase on three
 consecutive calendar days, including today. Windows notification settings apply.
@@ -82,12 +86,70 @@ The **Start with Windows** switch enables or disables an existing task named
 ThermalWatch. It cannot create one. Leave **Start minimized to tray** on to
 avoid opening the dashboard at sign-in.
 
+## Diagnostics
+
+![Example diagnostic panel based on simulated readings](docs/diagnostics.png)
+
+Right-click the tray number and select **Diagnostics**, or use the dashboard
+tab. The three cards show the latest qualifying day's median changes against
+matched clean windows. The third compares the **hotspot minus GPU core**
+difference against its reference. The live gap below it is an absolute
+difference. You need at least three valid hotspot peers for a comparison.
+
+The guidance uses three consecutive qualifying calendar days ending today
+or yesterday. Each signal must rise by at least 5°C on **all three days**.
+This is a screening heuristic. The optional alert threshold in Settings
+controls notifications separately.
+
+| Sustained signal, in priority order | First check |
+| --- | --- |
+| Both CPU and GPU warmer | Room temperature, fan profile, blocked vents and dust |
+| Wider GPU hotspot gap | Repeat the same workload with clear vents. Consider a professional contact check if it persists. |
+| CPU alone warmer | CPU boost, fan settings and airflow |
+| GPU alone warmer | Graphics workload, fan settings and airflow |
+
+No automatic recommendation to repaste is made. Fan failure, dust and thermal
+contact cannot be distinguished reliably using temperatures alone. **GPU fan**
+reports the first NVIDIA RPM sensor when available. It cannot infer chassis
+fan speeds. Unavailable means missing telemetry, never an assumed zero.
+
+**After power drop** shows a recent temperature change in the current Live
+history range. It looks for a CPU or GPU power decrease of at least 20 W
+and measures from the first lower-power sample to a reading 29–35 seconds
+later. Power must stay at least 10 W below its original value with unchanged
+supply and gaps of at most 16 seconds. This observation does not determine
+the maintenance advice.
+
+Choose **Record service** after cleaning, repasting, replacing pads or fans,
+or other maintenance. Confirming starts a new baseline. **Just cleaned** is
+a shortcut for a cleaning. Existing CSV files and earlier dates remain on disk.
+
+## Adaptive sampling
+
+| Condition | Target interval |
+| --- | ---: |
+| Load change or cooldown burst | 1 second |
+| Sustained high load, power or temperature | 5 seconds |
+| Normal use | 10 seconds |
+| Cool, low-load battery idle with valid sensor readings | 30 seconds |
+
+A change of 25 load percentage points, 15 W CPU or 20 W GPU starts a
+30-second burst after detection. Burst starts are spaced at least 45 seconds
+apart. Short events between samples can be missed. Outside a burst, 60% load
+on either chip, 40 W CPU, 55 W GPU, 90°C CPU or 80°C GPU triggers faster
+sampling. Battery idle requires both loads below 10%, both powers below 15 W,
+CPU below 70°C and GPU below 65°C. These are sampling rules, not safety limits.
+Wall-clock times can vary. Three-sample alerts can trigger sooner in bursts.
+Daily CSV columns stay unchanged. Current mode and fan status refresh separately.
+
 ## How comparisons work
 
 1. Group consecutive readings into non-overlapping windows spanning at least
-   290 seconds with at least 20 samples. Gaps over 18 seconds, missing required
-   readings, non-increasing timestamps and changes in AC state interrupt a window.
-   Windows do not cross daily file boundaries.
+   290 seconds. AC requires 20 readings and gaps of at most 18 seconds.
+   Battery requires 10 readings and gaps of at most 34 seconds. Missing required
+   readings, non-increasing timestamps and power-source changes break a window.
+   Windows do not cross daily file boundaries. Means and power deviations
+   weight readings by elapsed time, so bursts do not dominate the reference.
 2. Keep steady windows. CPU and GPU power must each have a mean absolute
    deviation no greater than the larger of 4 W or 25% of that component's mean.
 3. Freeze the first 48 qualifying windows as the clean baseline, roughly four
@@ -115,14 +177,17 @@ decision. The app does not measure airflow or predict component failure.
 ## Files and privacy
 
 Open `%LOCALAPPDATA%\ThermalWatch` in Explorer. This public build uses that
-folder independently of earlier Desktop prototypes. It does not import logs
-automatically. Keep a backup before moving existing data.
+folder by default. For compatibility, placing an empty `DesktopData.flag`
+beside both executables selects the Desktop ThermalWatch folder instead.
+No logs are moved automatically. Keep a backup before moving existing data.
 
 | Path | Contents |
 | --- | --- |
 | Settings.txt | Sampling, launch preferences, alerts and archive interval |
 | Logs/YYYY-MM-DD.csv | Local timestamps with offset, CPU and GPU utilization, temperatures, package watts, GPU hotspot and power-line status |
 | Logs/cleanings.txt | Confirmed maintenance timestamps |
+| Logs/service.txt | Timestamp and type of each new maintenance event |
+| Logs/monitor.txt | Latest sample timestamp, mode, next interval and optional GPU RPM |
 | Logs/Archive/ | Older daily files, still included in trend analysis |
 
 Blank CSV fields indicate unavailable readings. The app does not upload logs
@@ -161,9 +226,9 @@ dotnet tool install dotnet-coverage --tool-path .tools --version 17.14.2
 
 [Windows checks](https://github.com/davidsomnus/thermalwatch/actions/workflows/checks.yml)
 builds and tests pushes and pull requests. The check requires **100% measured
-line coverage of src/Analysis.cs**. It reports unique source lines for every
-production C# file. The initial local run passed 42 checks and covered 751 of
-950 production lines (79.05%). This is a snapshot. Branch coverage, hardware
+line coverage of src/Analysis.cs and src/Sampling.cs**. It reports unique source lines for every
+production C# file. The diagnostics update passed 71 local checks and covered 1,020 of
+1,272 production lines (80.19%). This is a snapshot. Branch coverage, hardware
 behavior, driver access, Windows sign-in and notification delivery need
 additional testing. Even full line coverage cannot guarantee correct behavior.
 

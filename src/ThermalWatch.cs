@@ -116,10 +116,16 @@ partial class ThermalWatch : ApplicationContext
             archiveDays = opt[4];
         }
     }
+    readonly Sampling cadence = new Sampling();
+    static double Number(string s)
+    {
+        double n;
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out n) ? n : double.NaN;
+    }
     void Sample()
     {
         opt = Pref.Read();
-        timer.Interval = 1000 * opt[3];
+        timer.Interval = 1000 * (opt[3] == 0 ? 10 : opt[3]);
         try
         {
             var c = pc.Hardware.FirstOrDefault(x => x.HardwareType == HardwareType.Cpu);
@@ -138,6 +144,10 @@ partial class ThermalWatch : ApplicationContext
             tray.Text =
                 "GPU " + Show(gt, "°C") + "  " + Show(gl, "%") + "\nCPU " + Show(ct, "°C") + "  " + Show(cl, "%");
             var now = DateTimeOffset.Now;
+            string supply = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus.ToString();
+            int seconds = cadence.Next(now, opt[3], supply, Number(cl), Number(gl), Number(cw), Number(gw), Number(ct),
+                                       Number(gt));
+            timer.Interval = 1000 * seconds;
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
             using (var stream = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) using (
@@ -145,12 +155,20 @@ partial class ThermalWatch : ApplicationContext
             {
                 if (stream.Length == 0)
                     w.WriteLine(header);
-                w.WriteLine(string.Join(",", now.ToString("o"), cl, ct, cw, gl, gt, hot, gw,
-                                        System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus.ToString()));
+                w.WriteLine(string.Join(",", now.ToString("o"), cl, ct, cw, gl, gt, hot, gw, supply));
             }
-            status.Text = "Logged " + now.ToString("HH:mm:ss") + "   ·   Every " + opt[3] + " seconds";
+            status.Text = "Logged " + now.ToString("HH:mm:ss") + "   ·   " + cadence.Mode + " / " + seconds + " s";
             try
             {
+                string rpm = "";
+                if (n != null)
+                {
+                    var fan = n.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Fan && x.Value.HasValue);
+                    if (fan != null)
+                        rpm = Read(n, SensorType.Fan, fan.Name);
+                }
+                File.WriteAllText(Path.Combine(folder, "monitor.txt"),
+                                  string.Join("|", now.ToString("o"), cadence.Mode, seconds.ToString(), rpm));
                 Extras(DateTime.Now, ct, gt);
             }
             catch
@@ -160,7 +178,7 @@ partial class ThermalWatch : ApplicationContext
         }
         catch (Exception e)
         {
-            status.Text = "Retrying in " + opt[3] + " s   ·   " + e.Message;
+            status.Text = "Retrying in " + (timer.Interval / 1000) + " s   ·   " + e.Message;
             tray.Text = "ThermalWatch - sampling or log error";
             Draw("!");
         }
@@ -179,6 +197,7 @@ partial class ThermalWatch : ApplicationContext
         status = menu.Items.Add("Starting");
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Dashboard", null, delegate { OpenDashboard(); });
+        menu.Items.Add("Diagnostics", null, delegate { OpenDashboard("--diagnostics"); });
         menu.Items.Add("Settings", null, delegate { OpenDashboard("--settings"); });
         menu.Items.Add("Open logs", null, delegate { Process.Start("explorer.exe", "\"" + folder + "\""); });
         menu.Items.Add("Exit", null, delegate { ExitThread(); });

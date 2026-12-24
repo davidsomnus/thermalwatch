@@ -7,21 +7,24 @@ using System.Drawing;
 
 static class Pref
 {
-    public static string Home =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ThermalWatch");
+    public static string Home = Path.Combine(
+        Environment.GetFolderPath(File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "DesktopData.flag"))
+                                      ? Environment.SpecialFolder.DesktopDirectory
+                                      : Environment.SpecialFolder.LocalApplicationData),
+        "ThermalWatch");
     public static string Logs = Path.Combine(Home, "Logs");
     public static string FileName = Path.Combine(Home, "Settings.txt");
     public static int[][] choices = { new[] { 0, 1 },
                                       new[] { 0, 1 },
                                       new[] { 0, 1 },
-                                      new[] { 5, 10, 15 },
+                                      new[] { 0, 5, 10, 15 },
                                       new[] { 0, 90, 180, 365 },
                                       new[] { 0, 85, 90, 95, 100 },
                                       new[] { 0, 75, 80, 85, 90 },
                                       new[] { 0, 3, 5, 8, 10 } };
     public static int[] Read()
     {
-        var a = new[] { 0, 1, 1, 10, 0, 0, 0, 0 };
+        var a = new[] { 0, 1, 1, 0, 0, 0, 0, 0 };
         try
         {
             var lines = File.ReadAllLines(FileName);
@@ -67,13 +70,14 @@ partial class Dashboard
     string[] notes = { "Runs when you sign in, including on battery",
                        "Off opens the dashboard at launch",
                        "Off opens it with one click",
-                       "Applied at the next reading",
+                       "Adaptive tracks load changes at 1–30 s. Use + or − for fixed timing.",
                        "Keeps older CSVs in Logs / Archive for trend analysis",
                        "Three consecutive readings at or above this value",
                        "Three consecutive readings at or above this value",
                        "Three consecutive days above the clean baseline" };
     void SettingsTab()
     {
+        diagnostics = false;
         settings = true;
         trends = false;
         opts = Pref.Read();
@@ -108,7 +112,7 @@ partial class Dashboard
                 Box(928, y - 17, 36, 34, grid, 8);
                 T("−", 777, y, 20, ink, true, 1);
                 T("+", 946, y, 20, ink, true, 1);
-                T(opts[i] == 0 ? "Off"
+                T(opts[i] == 0 ? (i == 3 ? "Adaptive" : "Off")
                                : (i == 7 ? "+" : "") + opts[i] +
                                      (i == 3   ? " sec"
                                       : i == 4 ? " days"

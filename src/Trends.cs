@@ -22,6 +22,8 @@ partial class Dashboard
     string issue = "";
     string[] Files()
     {
+        if (!Directory.Exists(dir))
+            return new string[0];
         var archive = Path.Combine(dir, "Archive");
         return Directory.GetFiles(dir, "????-??-??.csv")
             .Concat(Directory.Exists(archive) ? Directory.GetFiles(archive, "????-??-??.csv") : new string[0])
@@ -108,16 +110,21 @@ partial class Dashboard
     }
     void MarkClean()
     {
+        RecordService("Cleaning");
+    }
+    void RecordService(string kind)
+    {
         if (MessageBox.Show(this,
                             "Start a fresh baseline now? Previous logs and cleaning dates will be kept. Only " +
-                            "readings from now on will count toward the new baseline.",
-                            "Just cleaned", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                                "readings from now on will count toward the new baseline.",
+                            kind, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                             MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
         try
         {
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(marks, DateTimeOffset.Now.ToString("o") + Environment.NewLine);
+            SaveService(kind, DateTimeOffset.Now);
+            diagnostics = false;
+            settings = false;
             trends = true;
             ReloadTrend();
         }
@@ -125,6 +132,13 @@ partial class Dashboard
         {
             MessageBox.Show(this, e.Message);
         }
+    }
+    void SaveService(string kind, DateTimeOffset time)
+    {
+        Directory.CreateDirectory(dir);
+        string stamp = time.ToString("o");
+        File.AppendAllText(Path.Combine(dir, "service.txt"), stamp + "|" + kind + Environment.NewLine);
+        File.AppendAllText(marks, Environment.NewLine + stamp + Environment.NewLine);
     }
     string Delta(float n)
     {
@@ -206,7 +220,7 @@ partial class Dashboard
                 T(list.Last().t.ToString("dd MMM"), 975, 536, 14, muted, false, 2);
         }
         T("Same AC or battery state   /   CPU within 3 W   /   GPU within 5 W   /   Both loads within 10 percentage " +
-          "points",
+              "points",
           34, 613, 15, ink, true);
         T("Positive values mean hotter. Room temperature, fan settings and airflow can also affect the readings.", 34,
           645, 15, muted);
